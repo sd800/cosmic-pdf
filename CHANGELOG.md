@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.12.8.2 (73) — 2026-12-08
+
+Keep the reading background steady when reloading a local PDF.
+
+- Paint the local PDF frame in the selected light, dark, or system appearance before the reader starts.
+- Apply the saved appearance before showing the PDF host, so a stale theme hint cannot briefly paint the wrong background.
+
 ## 26.12.8.1 (72) — 2026-12-08
 
 Keep the PDF reader’s appearance steady while a document opens.

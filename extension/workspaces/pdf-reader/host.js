@@ -12,7 +12,11 @@ const $=id=>document.getElementById(id);
 const streamInfo = location.pathname === '/' + MIME_READER_PATH
  ? Promise.resolve().then(() => mimeApi().getStreamInfo()).then(info => validateMimeStream(info)).catch(() => null)
  : null;
-let settings=await readSettings().catch(()=>normalizeSettings()), locale=uiLocale(settings,chrome.i18n.getUILanguage());
+const initialSettingsKey = Symbol.for('cosmic-pdf.mime-initial-settings');
+const initialSettings = globalThis[initialSettingsKey];
+delete globalThis[initialSettingsKey];
+let settings=initialSettings ? normalizeSettings(await initialSettings) : await readSettings().catch(()=>normalizeSettings());
+let locale=uiLocale(settings,chrome.i18n.getUILanguage());
 function hostText(locale){return locale==='zh-CN'?{intro:'以舒适的外观阅读 PDF，按需识别扫描件中的文字。',open:'打开 PDF 文件',settings:'设置',native:'使用 Chrome 阅读器',hint:'将 PDF 拖到这里，或选择本地文件。PDF 阅读和文字识别均在本机完成。',failed:'无法打开此文件。可尝试 Chrome 阅读器或选择本地副本。',large:'文件超过 128 MB 的安全读取上限，请使用 Chrome 阅读器。',timeout:'连接长时间没有进展，请重试或选择本地副本。',access:'网站未允许读取此文件，请尝试 Chrome 阅读器。',downloadFailed:'下载未能开始，请重试。',nativeFailed:'无法切换。请在设置中暂时关闭自动打开，然后重新访问原文件。'}:{intro:'Read PDFs comfortably and recognize scanned text when you need it.',open:'Open a PDF',settings:'Settings',native:'Use Chrome reader',hint:'Drop a PDF here, or choose a local file. PDF reading and text recognition stay on your device.',failed:'This file could not be opened. Try the Chrome reader or choose a local copy.',large:'This file exceeds the 128 MB safe reading limit. Use the Chrome reader instead.',timeout:'The connection stopped making progress. Try again or choose a local copy.',access:'The website did not allow this file to be read. Try the Chrome reader.',downloadFailed:'The download could not start. Please try again.',nativeFailed:'Could not switch. Turn off automatic opening in Settings, then revisit the original file.'}}
 let text=hostText(locale);
 function localize(nextLocale){
@@ -27,7 +31,8 @@ let activeSettings=settings,appearanceOverride=null; const media=matchMedia('(pr
 function appearance(){return resolveReaderAppearance(activeSettings.appearance,appearanceOverride,media.matches);}
 function currentDark(){return appearance().dark;}
 function applyTheme(){const dark=currentDark();document.documentElement.dataset.dark=String(dark);try{localStorage.setItem('appearance',settings.appearance);}catch{}reader?.setTheme(dark,appearance().mode);return dark;}
-applyTheme();media.addEventListener('change',()=>{if(appearanceOverride==='auto'||appearanceOverride==='original'||(appearanceOverride===null||appearanceOverride==='opposite')&&activeSettings.appearance==='auto')applyTheme();});
+applyTheme();delete document.documentElement.dataset.awaitAppearance;
+media.addEventListener('change',()=>{if(appearanceOverride==='auto'||appearanceOverride==='original'||(appearanceOverride===null||appearanceOverride==='opposite')&&activeSettings.appearance==='auto')applyTheme();});
 const mimeInfo = streamInfo ? await streamInfo : null;
 const mimeFailure = !!streamInfo && !mimeInfo;
 const nativeCopy = isNativePdfCopy(mimeInfo);

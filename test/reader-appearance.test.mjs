@@ -18,6 +18,24 @@ test('the first reader paint follows the browser when the appearance hint is una
  }
 });
 
+test('the MIME reader waits for its live appearance instead of painting from an old hint',async()=>{
+ const boot=readFileSync(new URL('../extension/workspaces/pdf-reader/boot.js',import.meta.url),'utf8');
+ const dataset={view:'loading',awaitAppearance:''};
+ const {promise,resolve}=Promise.withResolvers();
+ const context={
+  document:{documentElement:{dataset}},
+  chrome:{storage:{local:{get:key=>{assert.equal(key,'settings');return promise;}}}},
+  localStorage:{getItem(){assert.fail('a MIME host must not read a possibly stale hint');}},
+  matchMedia:()=>({matches:false})
+ };
+ const pending=runInNewContext(boot+"\nglobalThis[Symbol.for('cosmic-pdf.mime-initial-settings')]",context);
+ assert.deepEqual(dataset,{view:'loading',awaitAppearance:''});
+ const settings={appearance:'dark'};
+ resolve({settings});
+ assert.equal(await pending,settings);
+ assert.deepEqual(dataset,{view:'loading',dark:'true'});
+});
+
 test('document defaults are inherited while overrides are explicit and local to each page',()=>{
  let globalDark=false;
  const node=()=>({dataset:{}});

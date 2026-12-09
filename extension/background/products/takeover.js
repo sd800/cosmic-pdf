@@ -18,12 +18,31 @@ export function takeoverRules(enabled, nativeMime = false, ticket) {
   if (nativeMime) rules[1].condition.responseHeaders[0].values = ['application/x-pdf*'];
   return rules;
 }
-export function configureTakeover(enabled) {return enqueue(async()=>{
+const LOCAL_PAINT_ID = 'cpdf-local-loading-paint';
+async function configureLocalPaint(enabled, appearance) {
+  const { scripting } = chrome;
+  const filter = { ids: [LOCAL_PAINT_ID] };
+  const [current] = await scripting.getRegisteredContentScripts(filter);
+  if (!enabled) {
+    if (current) await scripting.unregisterContentScripts(filter);
+    return;
+  }
+  const js = ['content/local-pdf/paint.js'];
+  if (appearance === 'dark' || appearance === 'light') js.unshift(`content/local-pdf/paint-${appearance}.js`);
+  if (!current) {
+    await scripting.registerContentScripts([{ id:LOCAL_PAINT_ID, matches:['file:///*'], js, runAt:'document_start', persistAcrossSessions:true }]);
+  } else if (current.js?.join() !== js.join() || !current.persistAcrossSessions) {
+    await scripting.updateContentScripts([{ id:LOCAL_PAINT_ID, js, persistAcrossSessions:true }]);
+  }
+}
+export function configureTakeover(enabled, appearance) {return enqueue(async()=>{
   // Session IDs must not survive browser exit or extension reload. Retire
   // legacy persistent rules without disturbing native/Referer session rules.
   await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds:[1,2,3,4]});
   const api = mimeApi();
   if (api) await api.setMimeHandlerOptions('application/pdf', { enabled: enabled === true });
+  // The early palette is local-only, and uses the existing file-access grant.
+  if (api) await configureLocalPaint(enabled, appearance).catch(() => {});
   // The public entry only accepts a ticket from the browser's active rules.
   const ticket = enabled && (takeoverTicket(await chrome.declarativeNetRequest.getSessionRules()) || crypto.randomUUID());
   await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds:[1,2,3,4],addRules:takeoverRules(enabled, !!api, ticket)});
