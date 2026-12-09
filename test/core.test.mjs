@@ -361,7 +361,7 @@ test('web-accessible sandbox accepts initialization only from its own extension 
 });
 
 
-test('reader host keeps its backdrop synchronized and retires failed callbacks', t => {
+test('reader host waits for its appearance before revealing the frame and retires failed callbacks', async t => {
  t.mock.timers.enable({apis:['setTimeout']});
  const originals={document:globalThis.document,window:globalThis.window,chrome:globalThis.chrome,MessageChannel:globalThis.MessageChannel};
  const events=[],initialized=[],frame={style:{},addEventListener(type,callback){this.load=callback;},contentWindow:{postMessage:value=>initialized.push(value)},remove(){events.push('removed');}};
@@ -371,13 +371,17 @@ test('reader host keeps its backdrop synchronized and retires failed callbacks',
  globalThis.chrome={runtime:{},storage:{onChanged:{addListener(){},removeListener(){}}}};
  globalThis.MessageChannel=class{constructor(){channel=this;this.port1={postMessage(){},close(){events.push('closed');}};this.port2={};}};
  try{
-  reader=createPdfViewer({container:{append(){}},locale:'en-US',dark:false,onPrint:()=>events.push('print'),onError:()=>events.push('error'),onReady() {}});
-  reader.setTheme(true,'dark');assert.equal(frame.style.background,'#121416');assert.equal(frame.style.colorScheme,'dark');
+  const {promise:appearanceReady,resolve:finishAppearance}=Promise.withResolvers();
+  reader=createPdfViewer({container:{append(){}},appearanceReady,locale:'en-US',dark:false,onPrint:()=>events.push('print'),onError:()=>events.push('error'),onReady() {}});
+  reader.setTheme(true,'dark');assert.equal(frame.style.background,'var(--pdf-workspace-bg)');assert.equal(frame.style.colorScheme,'dark');
   frame.load();assert.equal(initialized[0].dark,true);assert.equal(initialized[0].themeMode,'dark');
-  reader.setTheme(false,'light');assert.equal(frame.style.background,'#e8eaed');assert.equal(frame.style.colorScheme,'light');
+  reader.setTheme(false,'light');assert.equal(frame.style.colorScheme,'light');
   channel.port1.onmessage({data:{type:'print',url:'https://untrusted.test/'}});
   reader.open(new ArrayBuffer(8), 'fixture.pdf');
   channel.port1.onmessage({data:{type:'shell-ready'}});
+  assert.equal(frame.style.visibility,'hidden');
+  finishAppearance();await appearanceReady;
+  assert.equal(frame.style.visibility,'');
   channel.port1.onmessage({data:{type:'password'}});
   t.mock.timers.tick(30001);
   assert.ok(!events.includes('error'), 'the password dialog can wait for the reader');
@@ -386,7 +390,7 @@ test('reader host keeps its backdrop synchronized and retires failed callbacks',
   t.mock.timers.tick(30001);
   reader.setTheme(true,'dark');
   for(const type of ['error','theme','download','print','shell-ready'])channel.port1.onmessage({data:{type}});
-  assert.equal(frame.style.background,'#e8eaed');assert.deepEqual(events,['print','closed','removed','error']);
+  assert.equal(frame.style.colorScheme,'light');assert.deepEqual(events,['print','closed','removed','error']);
  }finally{reader?.destroy();for(const[key,value]of Object.entries(originals)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 

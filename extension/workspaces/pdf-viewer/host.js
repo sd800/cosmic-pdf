@@ -5,7 +5,7 @@ import { PDF_LIMITS } from './model.js';
 // This host is the only connection to a product. The opaque viewer has no
 // extension APIs, storage access, network capability, or arbitrary command channel.
 // The validated source URL supplies inert metadata and a bounded initial page destination.
-export function createPdfViewer({ container, locale, sampling, settings, filename = 'PDF', documentUrl = '', canUseNative = false, embedded = window !== window.top, sharpening = false, dark, themeMode, onDownload, onPrint, onNative, onSettings, onTheme, onReady, onError, onAiPreference }) {
+export function createPdfViewer({ container, appearanceReady, locale, sampling, settings, filename = 'PDF', documentUrl = '', canUseNative = false, embedded = window !== window.top, sharpening = false, dark, themeMode, onDownload, onPrint, onNative, onSettings, onTheme, onReady, onError, onAiPreference }) {
   themeMode = isAppearanceMode(themeMode) ? themeMode : normalizeSettings(settings).appearance;
   const iframe = document.createElement('iframe');
   iframe.className = 'pdf-viewer-frame'; iframe.title = 'PDF Viewer';
@@ -16,7 +16,7 @@ export function createPdfViewer({ container, locale, sampling, settings, filenam
   // Reveal the real toolbar after localization/preferences are applied, without
   // waiting for document bytes. No placeholder toolbar or loading cover.
   iframe.style.visibility = 'hidden';
-  iframe.style.background = dark ? '#121416' : '#e8eaed';
+  iframe.style.background = 'var(--pdf-workspace-bg)';
   iframe.style.colorScheme = dark ? 'dark' : 'light';
   const url = new URL('viewer.html', import.meta.url);
   url.hash = new URLSearchParams({ dark: dark ? '1' : '0', locale });
@@ -63,7 +63,13 @@ export function createPdfViewer({ container, locale, sampling, settings, filenam
     else if (data.type === 'ai-cancel') aiBridge.cancel(data.id);
     else if (data.type === 'ai-refresh') void aiBridge.refresh();
     else if (data.type === 'ai-toggle' || data.type === 'ai-context') {if(typeof data.enabled==='boolean')onAiPreference(data.type==='ai-toggle'?'aiEnabled':'aiIncludeContext',data.enabled);}
-    else if (data.type === 'shell-ready') { clearTimeout(shellTimeout); iframe.style.visibility = ''; }
+    else if (data.type === 'shell-ready') {
+      void appearanceReady.then(() => {
+        if (closed) return;
+        clearTimeout(shellTimeout);
+        iframe.style.visibility = '';
+      });
+    }
     else if (data.type === 'opening') { awaitingPage = true; updatePageDeadline(); }
     else if (data.type === 'ready' || data.type === 'password') {
       awaitingPage = false; clearTimeout(timeout);
@@ -129,7 +135,6 @@ export function createPdfViewer({ container, locale, sampling, settings, filenam
     setTheme(nextDark, mode) {
       if (closed) return;
       dark = !!nextDark; if (isAppearanceMode(mode)) themeMode = mode;
-      iframe.style.background = dark ? '#121416' : '#e8eaed';
       iframe.style.colorScheme = dark ? 'dark' : 'light';
       channel.port1.postMessage({ type: 'theme', dark, themeMode });
     },

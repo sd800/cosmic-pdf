@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import {createPageAppearance} from '../extension/workspaces/pdf-viewer/page-appearance.js';
+
+test('the first reader paint follows the browser when the appearance hint is unavailable',()=>{
+ const boot=readFileSync(new URL('../extension/workspaces/pdf-reader/boot.js',import.meta.url),'utf8');
+ for(const systemDark of [true,false]){
+  const dataset={view:'home'};
+  runInNewContext(boot,{
+   document:{documentElement:{dataset}},
+   location:{search:'?source=https://example.test/file.pdf'},
+   localStorage:{getItem(){throw Error('Storage unavailable');}},
+   matchMedia:()=>({matches:systemDark})
+  });
+  assert.deepEqual(dataset,{view:'loading',dark:String(systemDark)});
+ }
+});
 
 test('document defaults are inherited while overrides are explicit and local to each page',()=>{
  let globalDark=false;

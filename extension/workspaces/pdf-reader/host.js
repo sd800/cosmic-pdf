@@ -9,6 +9,9 @@ import { MIME_READER_PATH, NATIVE_PDF_FRAGMENT, mimeApi, validateMimeStream, mim
 const $=id=>document.getElementById(id);
 // The extension-owned host also supports embedded PDFs. No bytes, OCR text or
 // private channel are ever shared with its containing webpage.
+const streamInfo = location.pathname === '/' + MIME_READER_PATH
+ ? Promise.resolve().then(() => mimeApi().getStreamInfo()).then(info => validateMimeStream(info)).catch(() => null)
+ : null;
 let settings=await readSettings().catch(()=>normalizeSettings()), locale=uiLocale(settings,chrome.i18n.getUILanguage());
 function hostText(locale){return locale==='zh-CN'?{intro:'以舒适的外观阅读 PDF，按需识别扫描件中的文字。',open:'打开 PDF 文件',settings:'设置',native:'使用 Chrome 阅读器',hint:'将 PDF 拖到这里，或选择本地文件。PDF 阅读和文字识别均在本机完成。',failed:'无法打开此文件。可尝试 Chrome 阅读器或选择本地副本。',large:'文件超过 128 MB 的安全读取上限，请使用 Chrome 阅读器。',timeout:'连接长时间没有进展，请重试或选择本地副本。',access:'网站未允许读取此文件，请尝试 Chrome 阅读器。',downloadFailed:'下载未能开始，请重试。',nativeFailed:'无法切换。请在设置中暂时关闭自动打开，然后重新访问原文件。'}:{intro:'Read PDFs comfortably and recognize scanned text when you need it.',open:'Open a PDF',settings:'Settings',native:'Use Chrome reader',hint:'Drop a PDF here, or choose a local file. PDF reading and text recognition stay on your device.',failed:'This file could not be opened. Try the Chrome reader or choose a local copy.',large:'This file exceeds the 128 MB safe reading limit. Use the Chrome reader instead.',timeout:'The connection stopped making progress. Try again or choose a local copy.',access:'The website did not allow this file to be read. Try the Chrome reader.',downloadFailed:'The download could not start. Please try again.',nativeFailed:'Could not switch. Turn off automatic opening in Settings, then revisit the original file.'}}
 let text=hostText(locale);
@@ -19,33 +22,34 @@ function localize(nextLocale){
  const errorKey=Object.keys(old).find(key=>old[key]===message);if(errorKey)$('message').textContent=text[errorKey];
 }
 localize(locale);document.documentElement.dataset.motion=String(settings.motion);
-let mimeInfo = null, mimeFailure = false;
-if (location.pathname === '/' + MIME_READER_PATH) {
- try { mimeInfo = validateMimeStream(await mimeApi().getStreamInfo()); }
- catch { mimeFailure = true; }
- if (isNativePdfCopy(mimeInfo)) {
-  await mimeApi().abortAndFallbackToNativeHandler();
- }
-}
-let source=mimeInfo?.originalUrl || sourceFromReader(location.href,readerPageURL()), reader, original, blobURL, filename, controller, generation=0;
-// Chrome can withhold Blob URLs from tabs.get(). Use the in-memory copy for
-// this document and leave the browser's next navigation to the source URL alone.
-const rememberNativeChoice = mimeInfo && !mimeInfo.embedded && !source.startsWith('blob:');
-let nativeFrame = null;
+let reader, original, blobURL, filename, controller, generation=0;
 let activeSettings=settings,appearanceOverride=null; const media=matchMedia('(prefers-color-scheme:dark)');
 function appearance(){return resolveReaderAppearance(activeSettings.appearance,appearanceOverride,media.matches);}
 function currentDark(){return appearance().dark;}
 function applyTheme(){const dark=currentDark();document.documentElement.dataset.dark=String(dark);try{localStorage.setItem('appearance',settings.appearance);}catch{}reader?.setTheme(dark,appearance().mode);return dark;}
 applyTheme();media.addEventListener('change',()=>{if(appearanceOverride==='auto'||appearanceOverride==='original'||(appearanceOverride===null||appearanceOverride==='opposite')&&activeSettings.appearance==='auto')applyTheme();});
+const mimeInfo = streamInfo ? await streamInfo : null;
+const mimeFailure = !!streamInfo && !mimeInfo;
+const nativeCopy = isNativePdfCopy(mimeInfo);
+if (nativeCopy) await mimeApi().abortAndFallbackToNativeHandler();
+let source=mimeInfo?.originalUrl || sourceFromReader(location.href,readerPageURL());
+// Chrome can withhold Blob URLs from tabs.get(). Use the in-memory copy for
+// this document and leave the browser's next navigation to the source URL alone.
+const rememberNativeChoice = mimeInfo && !mimeInfo.embedded && !source.startsWith('blob:');
+let nativeFrame = null;
 function setMimeAppearanceShield(enabled){
  if(!mimeInfo||mimeInfo.embedded||!safeSource(source))return Promise.resolve();
  return chrome.runtime.sendMessage({type:'MIME_APPEARANCE_SHIELD',source,enabled}).catch(()=>{});
 }
+// Protect the loading shell as well as the finished document. The original
+// bytes can still arrive while Chrome installs the shield on its PDF wrapper.
+const appearanceReady = nativeCopy ? Promise.resolve() : setMimeAppearanceShield(true);
 function setView(view){document.documentElement.dataset.view=view;}
 function fail(message){$('message').textContent=message; setView('home');}
 async function native(page){
  if (mimeInfo || mimeFailure) {
   try {
+   await appearanceReady;
    if (blobURL) {
     const currentPage = Number.isSafeInteger(page) && page > 0 && page <= PDF_LIMITS.pages ? page : pdfPageDestination(source) || 1;
     if (rememberNativeChoice) {
@@ -103,7 +107,7 @@ async function load(loader, initialFilename='PDF'){
  if(blobURL)URL.revokeObjectURL(blobURL);blobURL=null;original=null;
  try{
   // Load the isolated rendering shell and its bundled worker while fetching the PDF.
-  const prepared=createPdfViewer({container:$('reader'),locale,settings,filename:cleanFilename(initialFilename),documentUrl:source||'',canUseNative:!!source,embedded:mimeInfo ? mimeInfo.embedded === true : window !== top,sampling:settings.sampling,sharpening:settings.sharpening,dark:applyTheme(),themeMode:appearance().mode,onNative:native,onPrint:openNativeCopy,onSettings:openSettings,onAiPreference:(key,enabled)=>{
+  const prepared=createPdfViewer({container:$('reader'),appearanceReady,locale,settings,filename:cleanFilename(initialFilename),documentUrl:source||'',canUseNative:!!source,embedded:mimeInfo ? mimeInfo.embedded === true : window !== top,sampling:settings.sampling,sharpening:settings.sharpening,dark:applyTheme(),themeMode:appearance().mode,onNative:native,onPrint:openNativeCopy,onSettings:openSettings,onAiPreference:(key,enabled)=>{
     void chrome.runtime.sendMessage({type:'SAVE_AI_PREFERENCE',key,enabled}).then(result=>{
       // Durable storage notifications publish successful edits. A late reply
       // must not repaint an older snapshot over a newer toolbar/context edit.
@@ -117,8 +121,6 @@ async function load(loader, initialFilename='PDF'){
   const result=await loader(current.signal);if(run!==generation)return;if(!isPdf(result.bytes))throw Error('format');
   filename=cleanFilename(result.filename);original=new Blob([result.bytes],{type:'application/pdf'});blobURL=URL.createObjectURL(original);document.title=filename+' — Cosmic PDF';
   if(rememberNativeChoice){const choice=await chrome.storage.session.get('native:'+mimeInfo.tabId).then(values=>values['native:'+mimeInfo.tabId]).catch(()=>null);if(run!==generation)return;if(choice?.mimeSource===withoutHash(source)||choice?.entries?.some(entry=>entry.frameId===0&&entry.url===withoutHash(source))){await native();return;}}
-  await setMimeAppearanceShield(true);
-  if(run!==generation)return;
   prepared.open(result.bytes,filename);
  }catch(error){if(run===generation){reader?.destroy();reader=null;$('reader').hidden=true;fail(text[error.message]||text.failed);}}
 }
