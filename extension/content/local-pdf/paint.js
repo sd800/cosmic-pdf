@@ -16,11 +16,16 @@
     const light = 'body{background-color:#e8eaed!important}';
     sheet.replaceSync(mode === 'dark' ? dark : mode === 'light' ? light : light + '@media(prefers-color-scheme:dark){' + dark + '}');
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    // The synthesized wrapper can fire load before its frame has painted.
-    // Give it time to present the child, then return its original palette.
-    setTimeout(() => {
+    const releaseKey = Symbol.for('cosmic-pdf.release-local-paint');
+    const release = () => {
+      clearTimeout(fallback);
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(candidate => candidate !== sheet);
-    }, 1000);
+      delete globalThis[releaseKey];
+    };
+    // Our authenticated MIME handler takes ownership before removing this
+    // provisional color. Other handlers never claim it.
+    const fallback = setTimeout(release, 5000);
+    globalThis[releaseKey] = release;
     return true;
   }
 

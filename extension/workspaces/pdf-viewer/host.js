@@ -48,13 +48,17 @@ export function createPdfViewer({ container, appearanceReady, locale, sampling, 
     const { bytes, filename } = pending; pending = null;
     channel.port1.postMessage({ type: 'document', bytes, filename }, [bytes]);
   }
-  function destroy() {
+  function destroy({keepFrame = false} = {}) {
     if (closed) return; closed = true; pending = null; clearTimeout(timeout); clearTimeout(shellTimeout);
     document.removeEventListener('visibilitychange', updatePageDeadline);
     document.removeEventListener('fullscreenchange', fullscreenChanged);
     window.removeEventListener('blur', focusLost);
+    aiBridge.destroy(); channel.port1.close();
+    // On a real navigation Chrome can still display this document until the
+    // replacement presents a frame. Leave the outgoing pixels mounted.
+    if (keepFrame) return;
     if (document.fullscreenElement === container) void document.exitFullscreen().catch(() => {});
-    aiBridge.destroy(); channel.port1.close(); iframe.remove();
+    iframe.remove();
   }
   channel.port1.onmessage = ({ data }) => {
     if (closed || !data || typeof data.type !== 'string') return;

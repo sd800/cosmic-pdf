@@ -12,6 +12,19 @@ const $=id=>document.getElementById(id);
 const streamInfo = location.pathname === '/' + MIME_READER_PATH
  ? Promise.resolve().then(() => mimeApi().getStreamInfo()).then(info => validateMimeStream(info)).catch(() => null)
  : null;
+let shieldWork = Promise.resolve();
+function setMimeAppearanceShield(info, enabled, dark) {
+  if (!info || info.embedded || !safeSource(info.originalUrl)) return Promise.resolve();
+  shieldWork = shieldWork.then(() => chrome.runtime.sendMessage({
+    type:'MIME_APPEARANCE_SHIELD', source:info.originalUrl, enabled, dark,
+  })).catch(() => {});
+  return shieldWork;
+}
+// Chrome can display its wrapper while the guest still waits for preferences.
+// Claim that backdrop using the browser stream independently of the guest read.
+const appearanceReady = streamInfo?.then(info => {
+  if (!isNativePdfCopy(info)) return setMimeAppearanceShield(info, true);
+}) ?? Promise.resolve();
 const initialSettingsKey = Symbol.for('cosmic-pdf.mime-initial-settings');
 const initialSettings = globalThis[initialSettingsKey];
 delete globalThis[initialSettingsKey];
@@ -27,10 +40,19 @@ function localize(nextLocale){
 }
 localize(locale);document.documentElement.dataset.motion=String(settings.motion);
 let reader, original, blobURL, filename, controller, generation=0;
-let activeSettings=settings,appearanceOverride=null; const media=matchMedia('(prefers-color-scheme:dark)');
+let activeSettings=settings,appearanceOverride=null,wrapperDark,changingReader=false;
+const media=matchMedia('(prefers-color-scheme:dark)');
 function appearance(){return resolveReaderAppearance(activeSettings.appearance,appearanceOverride,media.matches);}
 function currentDark(){return appearance().dark;}
-function applyTheme(){const dark=currentDark();document.documentElement.dataset.dark=String(dark);try{localStorage.setItem('appearance',settings.appearance);}catch{}reader?.setTheme(dark,appearance().mode);return dark;}
+function applyTheme(){
+ const dark=currentDark();
+ document.documentElement.dataset.dark=String(dark);
+ try{localStorage.setItem('appearance',settings.appearance);}catch{}
+ if(reader && !changingReader && wrapperDark!==dark)void setMimeAppearanceShield(mimeInfo,true,dark);
+ wrapperDark=dark;
+ reader?.setTheme(dark,appearance().mode);
+ return dark;
+}
 applyTheme();delete document.documentElement.dataset.awaitAppearance;
 media.addEventListener('change',()=>{if(appearanceOverride==='auto'||appearanceOverride==='original'||(appearanceOverride===null||appearanceOverride==='opposite')&&activeSettings.appearance==='auto')applyTheme();});
 const mimeInfo = streamInfo ? await streamInfo : null;
@@ -42,17 +64,12 @@ let source=mimeInfo?.originalUrl || sourceFromReader(location.href,readerPageURL
 // this document and leave the browser's next navigation to the source URL alone.
 const rememberNativeChoice = mimeInfo && !mimeInfo.embedded && !source.startsWith('blob:');
 let nativeFrame = null;
-function setMimeAppearanceShield(enabled){
- if(!mimeInfo||mimeInfo.embedded||!safeSource(source))return Promise.resolve();
- return chrome.runtime.sendMessage({type:'MIME_APPEARANCE_SHIELD',source,enabled}).catch(()=>{});
-}
-// Protect the loading shell as well as the finished document. The original
-// bytes can still arrive while Chrome installs the shield on its PDF wrapper.
-const appearanceReady = nativeCopy ? Promise.resolve() : setMimeAppearanceShield(true);
 function setView(view){document.documentElement.dataset.view=view;}
 function fail(message){$('message').textContent=message; setView('home');}
 async function native(page){
  if (mimeInfo || mimeFailure) {
+  if (changingReader) return;
+  changingReader = true;
   try {
    await appearanceReady;
    if (blobURL) {
@@ -61,17 +78,24 @@ async function native(page){
       const result = await chrome.runtime.sendMessage({ type: 'NATIVE_MIME_READER', source });
       if (!result?.ok) throw Error('Native handoff unavailable');
     }
-    await setMimeAppearanceShield(false);
+    await setMimeAppearanceShield(mimeInfo,false);
     generation++; controller?.abort(); reader?.destroy(); reader = null;
     nativeFrame = document.createElement('iframe'); nativeFrame.className = 'pdf-viewer-frame'; nativeFrame.title = 'Chrome PDF viewer';
     nativeFrame.allowFullscreen = true; nativeFrame.referrerPolicy = 'no-referrer';
     nativeFrame.src = blobURL + NATIVE_PDF_FRAGMENT + '&page=' + currentPage;
     $('reader').replaceChildren(nativeFrame); $('reader').hidden = false; setView('reader');
    } else {
-    await setMimeAppearanceShield(false);
+    await setMimeAppearanceShield(mimeInfo,false);
     await mimeApi().abortAndFallbackToNativeHandler();
    }
-  } catch { if (reader) reader.showError(text.nativeFailed); else fail(text.nativeFailed); }
+  } catch {
+   if (reader) {
+    void setMimeAppearanceShield(mimeInfo,true,currentDark());
+    reader.showError(text.nativeFailed);
+   } else fail(text.nativeFailed);
+  } finally {
+   changingReader = false;
+  }
   return;
  }
  if(source){
@@ -176,6 +200,11 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   // Sampling, OCR languages and recognition detail stay fixed for this reader.
  }
 });
-window.addEventListener('pagehide',()=>{generation++;controller?.abort();reader?.destroy();reader=null;if(blobURL)URL.revokeObjectURL(blobURL);blobURL=null;if(mimeInfo)chrome.tabs.onUpdated.removeListener(sourceUpdated);});
+window.addEventListener('pagehide',event=>{
+ generation++;controller?.abort();reader?.destroy({keepFrame:!event.persisted});reader=null;
+ if(blobURL)URL.revokeObjectURL(blobURL);blobURL=null;
+ if(event.persisted){nativeFrame?.remove();nativeFrame=null;}else original=null;
+ if(mimeInfo)chrome.tabs.onUpdated.removeListener(sourceUpdated);
+});
 // A history restore may revive this document after its renderer was disposed.
 window.addEventListener('pageshow',event=>{if(!event.persisted)return;if(mimeInfo)chrome.tabs.onUpdated.addListener(sourceUpdated);if(original){const saved=original,name=filename;void load(async()=>({bytes:await saved.arrayBuffer(),filename:name}),name);}else if(mimeInfo)void native();else if(source)void loadSource();else setView('home');});

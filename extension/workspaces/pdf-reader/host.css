@@ -2,5 +2,5 @@
 :root{background:var(--surface)}
 :root:is([data-view=loading],[data-view=reader]){background:var(--pdf-workspace-bg)}
 body{background:transparent}
-/* The MIME wrapper supplies the canvas until the current settings arrive. */
-:root[data-await-appearance]{background:transparent;color-scheme:light dark}
+/* Keep the embedded canvas transparent until the current settings arrive. */
+:root[data-await-appearance]{background:transparent;color-scheme:normal}

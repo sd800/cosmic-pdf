@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.12.8.3 (74) — 2026-12-08
+
+Keep the reading surface steady through a browser reload, including when the reader starts slowly.
+
+- Keep the local PDF's background in place as Chrome hands the document to Cosmic PDF. Apply the current appearance before the reader supplies its own background.
+- Keep the outgoing page visible while its rendering tasks and private connections shut down.
+
 ## 26.12.8.2 (73) — 2026-12-08
 
 Keep the reading background steady when reloading a local PDF.

@@ -128,14 +128,15 @@ function setSharpening(enabled) {
   for (const view of viewer?.getCachedPageViews() || []) updateCanvasSharpening(view);
 }
 function click(id, callback) { $(id).addEventListener('click', callback, { signal }); }
-function destroy() {
+function destroy({keepCanvases = false} = {}) {
   if (destroyed) return; destroyed = true; lifetime.abort(); cancelAnimationFrame(zoomFrame); clearTimeout(parseTimer); clearTimeout(renderProgressTimer); visiblePageViews = [];
   aiReader?.destroy();
   ocr?.destroy(); darkPaper?.destroy(); thumbnailGeneration++; thumbnailObserver?.disconnect(); thumbnailTask?.cancel();
-  viewer?.setDocument(null); void task?.destroy().catch(() => {});
+  if (!keepCanvases) viewer?.setDocument(null);
+  void task?.destroy().catch(() => {});
   pdfWorker?.destroy(); port?.close();
 }
-window.addEventListener('pagehide', destroy, { once: true });
+window.addEventListener('pagehide', event => destroy({keepCanvases:!event.persisted}), { once:true });
 window.addEventListener('message', event => {
   if (destroyed || event.source !== parent || !isViewerHost(event.origin, import.meta.url) || port || event.data?.type !== 'CP_PDF_INIT' || event.ports.length !== 1) return;
   // Start the parser during transfer, but only after our host has initialized

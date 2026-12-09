@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {cp, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -15,7 +15,7 @@ let context;
 async function rendered(page) {
   // The outer frame lives in a browser-closed shadow tree. Playwright cannot
   // locate it by selector, so use the browser's frame list.
-  for (let trial = 0; trial < 100; trial++) {
+  for (let trial = 0; trial < 320; trial++) {
     const view = page.frames().find(frame => frame.url().includes('/pdf-viewer/viewer.html'));
     if (view) {
       await view.waitForFunction(() => document.querySelector('#page')?.value === '2' &&
@@ -37,11 +37,25 @@ try {
     args:['--enable-unsafe-extension-debugging'],
   });
   const loader = await context.browser().newBrowserCDPSession();
-  const {id} = await loader.send('Extensions.loadUnpacked', {path:resolve('extension')});
+  const slow = process.env.PDF_SLOW_RELOAD === '1';
+  let extension = resolve('extension');
+  if (slow) {
+    const copy = join(folder, 'extension');
+    await cp(extension, copy, {recursive:true});
+    const boot = join(copy, 'workspaces/pdf-reader/boot.js');
+    const source = await readFile(boot, 'utf8');
+    const delayed = source.replace("chrome.storage.local.get('settings').then",
+      "new Promise(resolve => setTimeout(resolve, 5600)).then(() => chrome.storage.local.get('settings')).then");
+    assert.notEqual(source, delayed, 'delay the MIME host preference read in the test copy');
+    await writeFile(boot, delayed);
+    extension = copy;
+  }
+  const {id} = await loader.send('Extensions.loadUnpacked', {path:extension});
   const settings = await context.newPage();
   await settings.goto(`chrome-extension://${id}/settings/index.html`);
   assert.equal(await settings.evaluate(() => chrome.extension.isAllowedFileSchemeAccess()), true);
-  for (const [appearance, system] of [['dark','light'],['light','dark'],['auto','dark'],['auto','light']]) {
+  const cases = [['dark','light'],['light','dark'],['auto','dark'],['auto','light']];
+  for (const [appearance, system] of slow ? cases.slice(0, 2) : cases) {
     const dark = appearance === 'dark' || (appearance === 'auto' && system === 'dark');
     const background = dark ? 'rgb(18, 20, 22)' : 'rgb(232, 234, 237)';
     const expectedScript = appearance === 'auto' ? 'paint.js' : 'paint-' + appearance + '.js';
@@ -63,7 +77,7 @@ try {
     await page.emulateMedia({colorScheme:system});
     await page.goto(source);
     await rendered(page);
-    await page.waitForFunction(background => getComputedStyle(document.body).backgroundColor !== background, background);
+    await page.waitForFunction(background => getComputedStyle(document.body).backgroundColor === background, background);
     const host = page.frames().find(frame => frame.url().includes('/pdf-reader/mime.html'));
     await host.evaluate(dark => localStorage.setItem('appearance', dark ? 'light' : 'dark'), dark);
 
@@ -75,10 +89,13 @@ try {
     });
     await session.send('Page.enable');
     await session.send('Page.startScreencast', {format:'png', maxWidth:320, maxHeight:240});
-    await page.reload({waitUntil:'commit'});
+    await session.send('Page.reload', {ignoreCache:slow});
+    for (let trial = 0; trial < 100 && !host.isDetached(); trial++) await page.waitForTimeout(25);
+    assert.ok(host.isDetached(), 'the recorded frames include a real navigation');
     const view = await rendered(page);
     assert.equal(page.url(), source);
     assert.equal(await view.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), background);
+    assert.equal(await page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), background);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await session.send('Page.stopScreencast');
     assert.ok(frames.length >= 2, 'capture the transition, not only the settled page');

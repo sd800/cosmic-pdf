@@ -391,6 +391,9 @@ test('reader host waits for its appearance before revealing the frame and retire
   reader.setTheme(true,'dark');
   for(const type of ['error','theme','download','print','shell-ready'])channel.port1.onmessage({data:{type}});
   assert.equal(frame.style.colorScheme,'light');assert.deepEqual(events,['print','closed','removed','error']);
+  const outgoing=createPdfViewer({container:{append(){}},appearanceReady,locale:'en-US',dark:true,onError(){}});
+  outgoing.destroy({keepFrame:true});
+  assert.deepEqual(events,['print','closed','removed','error','closed'],'navigation retires the port while Chrome still owns the visible frame');
  }finally{reader?.destroy();for(const[key,value]of Object.entries(originals)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 
