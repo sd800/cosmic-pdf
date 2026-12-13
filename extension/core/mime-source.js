@@ -1,5 +1,6 @@
 export const MIME_READER_PATH = 'workspaces/pdf-reader/mime.html';
 export const NATIVE_PDF_FRAGMENT = '#cosmic-pdf-native';
+export const MIME_APPEARANCE_MESSAGE = 'cosmic-pdf:mime-appearance';
 export function isNativePdfCopy(info, runtime = chrome.runtime) {
   return info?.originalUrl?.startsWith('blob:' + runtime.getURL(''))
     && new URLSearchParams(new URL(info.originalUrl).hash.slice(1)).has('cosmic-pdf-native');

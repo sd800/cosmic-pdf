@@ -1,17 +1,17 @@
 {
-  "version": "26.12.8.3",
-  "version_name": "26.12.8.3 (74)",
+  "version": "26.12.13.1",
+  "version_name": "26.12.13.1 (75)",
   "minimumChromeVersion": "130",
   "packages": {
     "extension": {
       "url": "https://cpdf.songming.org/downloads/cosmic-pdf.zip",
-      "bytes": 11067383,
-      "sha256": "2dbf47963374911085dc4779f7cf126a24895c0dd5e1189c49ae984076fb6205"
+      "bytes": 11068152,
+      "sha256": "a4fd1b4fbf5cbd4b92834244a26651315dc296d0be8395b7203d47f499474663"
     },
     "source": {
       "url": "https://cpdf.songming.org/downloads/cosmic-pdf-source.zip",
-      "bytes": 11256692,
-      "sha256": "179e08858a641d8ef214977b2eb9b53dc48f7ce180819f51fe5a5b30e53fc9ca"
+      "bytes": 11258351,
+      "sha256": "f6d4483b9a330927484dff3390a2dae8a9b15a8e180b2efd9ce9f42a630a3ba2"
     }
   }
 }

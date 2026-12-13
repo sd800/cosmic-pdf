@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.12.13.1 (75) — 2026-12-13
+
+Keep embedded PDFs readable in the selected appearance when Dark Reader is active.
+
+- Prevent a second color inversion inside embedded PDF viewers while leaving the surrounding webpage in its own theme.
+- Restore the browser overlay for the individual PDF when switching to Chrome’s reader, even when a page embeds the same file more than once.
+
 ## 26.12.8.3 (74) — 2026-12-08
 
 Keep the reading surface steady through a browser reload, including when the reader starts slowly.

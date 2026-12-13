@@ -12,6 +12,10 @@ const fixture=join(folder,'sample.pdf');if(!await readFile(fixture).then(b=>b.eq
 let finishStartupPdf;
 const server=createServer((req,res)=>{
  if(req.url==='/embed'){res.setHeader('Content-Type','text/html');res.end('<iframe width="950" height="700" src="/embedded.pdf"></iframe>');return;}
+ if(req.url==='/multiple-embeds'){
+  const pdf=`http://localhost:${server.address().port}/archive/https://origin.test/embedded.pdf`;
+  res.setHeader('Content-Type','text/html');res.end(`<h1>Document archive</h1><iframe src="${pdf}"></iframe><iframe src="${pdf}"></iframe>`);return;
+ }
  if(req.url==='/form'){res.setHeader('Content-Type','text/html');res.end('<form method="post" action="/post.pdf"><button>Open PDF</button></form>');return;}
  if(!req.url.includes('.pdf')){res.writeHead(204);res.end();return;}
  counts.set(req.url,(counts.get(req.url)||0)+1);
@@ -97,22 +101,24 @@ try{
  assert.equal((await result.host.evaluate(()=>chrome.runtime.sendMessage({type:'AI_STATUS'}))).ok,true,'native MIME child retains authenticated AI access');
  await worker.evaluate(async url=>{const [tab]=await chrome.tabs.query({url:url.split('#')[0]+'*'});await chrome.tabs.update(tab.id,{url:url.split('#')[0]+'#page=3'});},p.url());
  await result.view.waitForFunction(()=>document.querySelector('#page').value==='3');assert.equal(counts.get('/once.pdf'),1);
- async function overlayFilter(page, create = false) {
-  return worker.evaluate(async ({url,create})=>{
+ async function overlayFilters(page, {create = false, embedded = false} = {}) {
+  return worker.evaluate(async ({url,create,embedded})=>{
    const [tab]=await chrome.tabs.query({url:url.split('#')[0]+'*'});
-   const [frame]=await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},args:[create],func:create=>{
+   const frames=await chrome.scripting.executeScript({target:embedded?{tabId:tab.id,allFrames:true}:{tabId:tab.id,frameIds:[0]},args:[create],func:create=>{
     const root=chrome.dom.openOrClosedShadowRoot(document.body);
+    if(!root?.querySelector('iframe[type="application/pdf"]'))return null;
     if(create){
      const overlay=document.createElement('div');overlay.className='darkreader--pdf-overlay';
      Object.assign(overlay.style,{position:'fixed',inset:'56px 0 0',pointerEvents:'none',backdropFilter:'invert(1) contrast(.9)'});
      root.append(overlay);
     }
-    return getComputedStyle(root.querySelector('.darkreader--pdf-overlay')).backdropFilter;
+    const overlay=root.querySelector('.darkreader--pdf-overlay');
+    return overlay?getComputedStyle(overlay).backdropFilter:null;
    }});
-   return frame.result;
-  },{url:page.url(),create});
+   return frames.map(frame=>frame.result).filter(result=>typeof result==='string').sort();
+  },{url:page.url(),create,embedded});
  }
- assert.equal(await overlayFilter(p,true),'none','the browser PDF overlay cannot recolor the Cosmic reader');
+ assert.deepEqual(await overlayFilters(p,{create:true}),['none'],'the browser PDF overlay cannot recolor the Cosmic reader');
  await p.screenshot({path:join(folder,'native-reader.png')});
  const startup=await context.newPage();
  try {
@@ -124,7 +130,7 @@ try{
   assert.equal(await host.locator('html').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(18, 20, 22)');
   assert.equal(await host.locator('#reader iframe').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(18, 20, 22)');
   assert.equal(await view.locator('html').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(18, 20, 22)');
-  assert.equal(await overlayFilter(startup,true),'none','the PDF overlay is disabled while the file is still loading');
+  assert.deepEqual(await overlayFilters(startup,{create:true}),['none'],'the PDF overlay is disabled while the file is still loading');
  }finally{finishStartupPdf?.();}
  await renderedViewer(startup);
  await startup.close();
@@ -137,13 +143,33 @@ try{
  assert.equal(p.url(),base+'/once.pdf#page=3','Chrome reader retains the original address');
  assert.equal(counts.get('/once.pdf'),1,'native handoff uses the RAM copy');
  assert.ok(p.frames().some(f=>f.url().startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/')),'the built-in Chrome reader is shown inside the original-address stream host');
- assert.match(await overlayFilter(p),/invert/,'native handoff restores the browser PDF overlay');
+ assert.deepEqual(await overlayFilters(p),['invert(1) contrast(0.9)'],'native handoff restores the browser PDF overlay');
  const reload=await context.newPage();await reload.goto(base+'/native-choice.pdf');const reloadReader=await reader(reload);
  await reloadReader.host.locator('#native').evaluate(button=>button.click());await reload.waitForTimeout(400);await reload.reload();
  await frame(reload,'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/');assert.equal(reload.url(),base+'/native-choice.pdf');
  const post=await context.newPage();await post.goto(base+'/form');await post.getByText('Open PDF').click();await reader(post);assert.equal(post.url(),base+'/post.pdf');assert.equal(counts.get('/post.pdf'),1);
  const embedded=await context.newPage();await embedded.goto(base+'/embed');const em=await reader(embedded);assert.equal(embedded.url(),base+'/embed');assert.equal(counts.get('/embedded.pdf'),1);
  assert.equal(await em.view.locator('#viewport').count(),1);
+ const archive=await context.newPage();await archive.emulateMedia({colorScheme:'dark'});
+ await archive.goto(base+'/multiple-embeds');
+ const viewers=[];
+ for(let attempt=0;attempt<100&&viewers.length<2;attempt++){
+  viewers.splice(0,viewers.length,...archive.frames().filter(f=>f.url().includes('/pdf-viewer/viewer.html')));
+  if(viewers.length<2)await archive.waitForTimeout(75);
+ }
+ assert.equal(viewers.length,2,'each embedded copy has its own reader');
+ for(const view of viewers){
+  await view.waitForFunction(()=>document.querySelector('#count')?.textContent==='3'&&document.querySelector('.page canvas')?.width>0);
+  assert.equal(await view.locator('html').getAttribute('data-dark'),'true');
+ }
+ assert.deepEqual(await overlayFilters(archive,{create:true,embedded:true}),['none','none'],'embedded PDF wrappers ignore late overlays');
+ assert.equal(await archive.locator('h1').textContent(),'Document archive');
+ const switchingHost=viewers[0].parentFrame();
+ await switchingHost.locator('#native').evaluate(button=>button.click());
+ await switchingHost.locator('#reader iframe[src^="blob:"]').waitFor();
+ assert.deepEqual(await overlayFilters(archive,{embedded:true}),['invert(1) contrast(0.9)','none'],'native handoff restores the overlay for that copy only');
+ assert.equal(archive.url(),base+'/multiple-embeds');
+ await archive.close();
  const encodedFile=join(profile,'Lecture 7 中文 #1.PDF');await writeFile(encodedFile,bytes);
  const encodedUrl=pathToFileURL(encodedFile).href;
  const local=await context.newPage();await local.goto(encodedUrl+'#page=2');let localReader=await reader(local);

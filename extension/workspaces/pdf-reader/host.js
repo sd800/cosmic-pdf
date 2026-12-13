@@ -5,7 +5,7 @@ import { readSettings, normalizeSettings, uiLocale, toolbarSignature } from '../
 import { sourceFromReader, readerPageURL, safeSource, withoutHash, isPdf, filenameFrom, cleanFilename } from '../../core/source.js';
 import { createPdfViewer } from '../pdf-viewer/host.js';
 import { PDF_LIMITS, pdfPageDestination } from '../pdf-viewer/model.js';
-import { MIME_READER_PATH, NATIVE_PDF_FRAGMENT, mimeApi, validateMimeStream, mimeFilenameHeaders, mimeLocalFilename, isNativePdfCopy } from '../../core/mime-source.js';
+import { MIME_APPEARANCE_MESSAGE, MIME_READER_PATH, NATIVE_PDF_FRAGMENT, mimeApi, validateMimeStream, mimeFilenameHeaders, mimeLocalFilename, isNativePdfCopy } from '../../core/mime-source.js';
 const $=id=>document.getElementById(id);
 // The extension-owned host also supports embedded PDFs. No bytes, OCR text or
 // private channel are ever shared with its containing webpage.
@@ -13,11 +13,26 @@ const streamInfo = location.pathname === '/' + MIME_READER_PATH
  ? Promise.resolve().then(() => mimeApi().getStreamInfo()).then(info => validateMimeStream(info)).catch(() => null)
  : null;
 let shieldWork = Promise.resolve();
+let embeddedShieldReady;
 function setMimeAppearanceShield(info, enabled, dark) {
-  if (!info || info.embedded || !safeSource(info.originalUrl)) return Promise.resolve();
-  shieldWork = shieldWork.then(() => chrome.runtime.sendMessage({
-    type:'MIME_APPEARANCE_SHIELD', source:info.originalUrl, enabled, dark,
-  })).catch(() => {});
+  if (!info || !safeSource(info.originalUrl)) return Promise.resolve();
+  shieldWork = shieldWork.then(async () => {
+    const message = { type:'MIME_APPEARANCE_SHIELD', source:info.originalUrl, enabled, dark };
+    if (!info.embedded) return chrome.runtime.sendMessage(message);
+    embeddedShieldReady ||= chrome.runtime.sendMessage({ ...message, embedded:true })
+      .then(reply => reply?.result?.embeddedReceiver === true, () => false);
+    if (!await embeddedShieldReady) return;
+    await new Promise(resolve => {
+      const { port1, port2 } = new MessageChannel();
+      const finish = () => { clearTimeout(timeout); port1.close(); resolve(); };
+      const timeout = setTimeout(finish, 300);
+      port1.onmessage = finish;
+      // file: documents require the wildcard; only the viewer palette is sent.
+      const origin = new URL(info.originalUrl).origin;
+      try { window.parent.postMessage({ type:MIME_APPEARANCE_MESSAGE, enabled, dark:dark ?? null }, origin === 'null' ? '*' : origin, [port2]); }
+      catch { port2.close(); finish(); }
+    });
+  }).catch(() => {});
   return shieldWork;
 }
 // Chrome can display its wrapper while the guest still waits for preferences.

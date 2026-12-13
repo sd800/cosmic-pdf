@@ -1,7 +1,7 @@
 import { readSettings } from '../../core/settings.js';
 import { isReaderSender } from '../reader-sender.js';
 import { TAKEOVER_REDIRECT_RULE_IDS, readerPageURL, safeSource, sourceFromReader, takeoverRedirectURL, takeoverTicket, withoutHash } from '../../core/source.js';
-import { mimeApi, mimeOriginalUrl, MIME_READER_PATH } from '../../core/mime-source.js';
+import { mimeApi, mimeOriginalUrl, MIME_APPEARANCE_MESSAGE, MIME_READER_PATH } from '../../core/mime-source.js';
 const readerURL=readerPageURL();
 let serial=Promise.resolve();
 const enqueue=fn=>{ const result=serial.catch(()=>{}).then(fn); serial=result; return result; };
@@ -59,51 +59,74 @@ export function rememberMimeNative(sender, value) { return enqueue(async () => {
   catch (error) { if (previous) await chrome.storage.session.set({ [key]: previous }); else await chrome.storage.session.remove(key); throw error; }
   return { native: true };
 }); }
-export async function setMimeAppearanceShield(sender, value, enabled, dark) {
+export async function setMimeAppearanceShield(sender, value, enabled, dark, embedded = false) {
   const source = safeSource(value);
-  if (!source || typeof enabled !== 'boolean' || (dark !== undefined && typeof dark !== 'boolean')
+  if (!source || typeof enabled !== 'boolean' || typeof embedded !== 'boolean' || (dark !== undefined && typeof dark !== 'boolean')
       || !isReaderSender(sender) || sender.frameId <= 0
       || sender.url !== chrome.runtime.getURL(MIME_READER_PATH)) throw Error('Invalid PDF reader');
   const tabId = sender.tab.id, address = withoutHash(source);
-  const tab = await chrome.tabs.get(tabId);
-  if (!tab.url || withoutHash(tab.url) !== address || tab.pendingUrl && withoutHash(tab.pendingUrl) !== address) return;
+  if (!embedded) {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.url || withoutHash(tab.url) !== address || tab.pendingUrl && withoutHash(tab.pendingUrl) !== address) return;
+  }
   const appearance = enabled && dark === undefined ? (await readSettings()).appearance : null;
   await assertCurrentReader(sender);
-  await chrome.scripting.executeScript({
-    target: { tabId, frameIds: [0] },
-    args: [address, enabled, dark ?? null, appearance],
-    func: (address, enabled, dark, appearance) => {
+  const results = await chrome.scripting.executeScript({
+    target: embedded ? { tabId, allFrames: true } : { tabId, frameIds: [0] },
+    args: [address, enabled, dark ?? null, appearance, embedded, MIME_APPEARANCE_MESSAGE],
+    func: (address, enabled, dark, appearance, embedded, messageType) => {
       const actual = new URL(location.href); actual.hash = '';
       if (actual.href !== address || !document.body) return;
       // Chromium owns this closed shadow root. A nested reader cannot reach it
       // directly, and an overlay there recolors even the reader's popovers.
       const root = chrome.dom?.openOrClosedShadowRoot(document.body);
-      if (!root || document.body.shadowRoot || !root.querySelector('iframe[type="application/pdf"]')) return;
+      const guest = root?.querySelector('iframe[type="application/pdf"]');
+      if (!guest || document.body.shadowRoot) return;
       const key = Symbol.for('cosmic-pdf.mime-appearance-shield');
-      let layers = globalThis[key];
-      if (enabled) {
-        if (!layers) {
-          const overlay = new CSSStyleSheet(), background = new CSSStyleSheet();
-          overlay.replaceSync('.darkreader--pdf-overlay{backdrop-filter:none!important} iframe[type="application/pdf"]{filter:none!important}');
-          layers = {overlay, background};
-          globalThis[key] = layers;
+      function apply(enabled, dark) {
+        let layers = globalThis[key];
+        if (enabled) {
+          if (!layers) {
+            const overlay = new CSSStyleSheet(), background = new CSSStyleSheet();
+            overlay.replaceSync('.darkreader--pdf-overlay{backdrop-filter:none!important} iframe[type="application/pdf"]{filter:none!important}');
+            layers = {overlay, background};
+            globalThis[key] = layers;
+          }
+          const useDark = dark ?? (appearance === 'dark' || appearance === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+          layers.background.replaceSync(useDark
+            ? 'body{background-color:#121416!important}'
+            : 'body{background-color:#e8eaed!important}');
+          if (!document.adoptedStyleSheets.includes(layers.background)) {
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, layers.background];
+          }
+          if (!root.adoptedStyleSheets.includes(layers.overlay)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, layers.overlay];
+        } else if (layers) {
+          document.adoptedStyleSheets = document.adoptedStyleSheets.filter(candidate => candidate !== layers.background);
+          root.adoptedStyleSheets = root.adoptedStyleSheets.filter(candidate => candidate !== layers.overlay);
+          delete globalThis[key];
         }
-        const useDark = dark ?? (appearance === 'dark' || appearance === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-        layers.background.replaceSync(useDark
-          ? 'body{background-color:#121416!important}'
-          : 'body{background-color:#e8eaed!important}');
-        if (!document.adoptedStyleSheets.includes(layers.background)) {
-          document.adoptedStyleSheets = [...document.adoptedStyleSheets, layers.background];
-        }
-        if (!root.adoptedStyleSheets.includes(layers.overlay)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, layers.overlay];
-      } else if (layers) {
-        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(candidate => candidate !== layers.background);
-        root.adoptedStyleSheets = root.adoptedStyleSheets.filter(candidate => candidate !== layers.overlay);
-        delete globalThis[key];
+        globalThis[Symbol.for('cosmic-pdf.release-local-paint')]?.();
       }
-      globalThis[Symbol.for('cosmic-pdf.release-local-paint')]?.();
+      if (!embedded) { apply(enabled, dark); return; }
+      // A tab can embed the same address more than once. Only the guest of
+      // this browser wrapper can change its own filter and backdrop.
+      const receiver = Symbol.for('cosmic-pdf.mime-appearance-receiver');
+      if (!globalThis[receiver]) {
+        const extensionOrigin = chrome.runtime.getURL('').slice(0, -1);
+        window.addEventListener('message', event => {
+          if (!event.isTrusted || event.origin !== extensionOrigin || event.source !== guest.contentWindow) return;
+          const data = event.data, port = event.ports[0];
+          if (data?.type !== messageType || typeof data.enabled !== 'boolean'
+              || (data.dark !== null && typeof data.dark !== 'boolean') || !port) return;
+          apply(data.enabled, data.dark);
+          port.postMessage(true); port.close();
+        });
+        globalThis[receiver] = true;
+      }
+      return true;
     },
   });
+  return { embeddedReceiver: embedded && results.some(result => result.result === true) };
 }
 async function assertCurrentReader(sender) {
   if (!sender.documentId) throw Error('Reader document unavailable');
