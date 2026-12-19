@@ -107,6 +107,8 @@ Run `PDF_PLAYWRIGHT=/path/to/playwright/index.mjs PDF_CHROME=/path/to/chrome nod
 
 Appearance checks cover late PDF overlays, cross-origin embeds, and two viewers of the same URL. Handing one viewer back to Chrome restores only that viewer’s overlay and preserves the surrounding page.
 
+For a same-origin embed under Dark Reader’s CSS Filter, compare rendered colors in the PDF workspace and the outer page. Check both reader appearances, live changes to the filter, an iframe that already has a reverse filter, and native handoff.
+
 Run `scripts/browser/test-local-reload-browser.mjs` with the same Chrome and Playwright variables. It captures the actual reload frames of a local PDF in both fixed themes and in Auto under light and dark system settings. It also checks that a stale start-up theme hint cannot change the background and that the original address and page destination survive reload. Set `PDF_SLOW_RELOAD=1` to delay the incoming host’s preference read in a disposable extension copy, force a cache-bypassing reload in each fixed theme, and verify that the browser wrapper retains the selected background during the handoff.
 
 Appearance-menu tests cover all-pages and current-page choices independently, inherited current-page Auto, explicit system-following all-pages Auto, source dark paper, lazy page/thumbnail state, reading-position preservation, keyboard dismissal, and compact More actions access.

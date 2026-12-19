@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.12.18.1 (76) — 2026-12-18
+
+Keep the chosen PDF appearance when Dark Reader applies CSS Filter to an archive page.
+
+- Cancel the extra color inversion on the PDF surface and update the correction when the page’s filter changes.
+- Let Chrome resume its own PDF appearance when switching back to its reader.
+
 ## 26.12.13.1 (75) — 2026-12-13
 
 Keep embedded PDFs readable in the selected appearance when Dark Reader is active.

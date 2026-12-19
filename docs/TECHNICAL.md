@@ -36,7 +36,7 @@ Opening a PDF prepares the sandbox toolbar independently of document transfer. T
 
 ## Rendering and resource budgets
 
-The extension-origin host also prevents ordinary webpage dark-mode extensions from double-applying. A `darkreader-lock` meta tag supplements this separation; Cosmic PDF does not disable or modify other extensions.
+The extension-origin host protects the reader from ordinary webpage theme styles. A `darkreader-lock` meta tag supplements this separation. Chrome’s PDF wrapper neutralizes Dark Reader’s PDF overlay and compensates for CSS Filter on the surrounding same-origin document when it would reverse the reader’s colors. Only the PDF surface receives the compensation. The wrapper responds to changes in the filter and clears its styles on native handoff.
 
 PDF input: 128 MiB, 90-second inactivity timeout renewed by incoming bytes, 30-minute total transfer budget, 30-second parse deadline outside password entry, at most 10,000 pages. Byte streaming is stopped on overflow. Images are capped by PDF.js. The original Blob remains only for native opening/download while the reader is open.
 

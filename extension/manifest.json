@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Cosmic PDF",
-  "version": "26.12.13.1",
-  "version_name": "26.12.13.1 (75)",
+  "version": "26.12.18.1",
+  "version_name": "26.12.18.1 (76)",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "130",
   "permissions": [

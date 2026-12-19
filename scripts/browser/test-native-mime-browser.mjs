@@ -12,6 +12,12 @@ const fixture=join(folder,'sample.pdf');if(!await readFile(fixture).then(b=>b.eq
 let finishStartupPdf;
 const server=createServer((req,res)=>{
  if(req.url==='/embed'){res.setHeader('Content-Type','text/html');res.end('<iframe width="950" height="700" src="/embedded.pdf"></iframe>');return;}
+ if(req.url==='/filtered-embed'){
+  res.writeHead(200,{'Content-Type':'text/html'}).end(`<!doctype html><html data-darkreader-mode="filter"><head>
+   <style>body{margin:0;background:#fff}header{height:40px}iframe{display:block;width:100%;height:700px;border:0}</style>
+   <style class="darkreader">html{filter:invert(1) hue-rotate(180deg)}</style></head>
+   <body><header>Archive toolbar</header><iframe src="/filtered.pdf"></iframe></body></html>`);return;
+ }
  if(req.url==='/multiple-embeds'){
   const pdf=`http://localhost:${server.address().port}/archive/https://origin.test/embedded.pdf`;
   res.setHeader('Content-Type','text/html');res.end(`<h1>Document archive</h1><iframe src="${pdf}"></iframe><iframe src="${pdf}"></iframe>`);return;
@@ -170,6 +176,41 @@ try{
  assert.deepEqual(await overlayFilters(archive,{embedded:true}),['invert(1) contrast(0.9)','none'],'native handoff restores the overlay for that copy only');
  assert.equal(archive.url(),base+'/multiple-embeds');
  await archive.close();
+ const filtered=await context.newPage();await filtered.emulateMedia({colorScheme:'dark'});
+ await filtered.goto(base+'/filtered-embed');
+ const filteredReader=await reader(filtered),filterWrapper=filteredReader.host.parentFrame();
+ async function renderedColor(x,y){
+  const snapshot=await filtered.screenshot({clip:{x,y,width:1,height:1}});
+  return filtered.evaluate(async png=>{
+   const bitmap=await createImageBitmap(new Blob([new Uint8Array(png)],{type:'image/png'}));
+   const canvas=new OffscreenCanvas(1,1),drawing=canvas.getContext('2d');
+   drawing.drawImage(bitmap,0,0);bitmap.close();return [...drawing.getImageData(0,0,1,1).data].slice(0,3);
+  },[...snapshot]);
+ }
+ const reverse='invert(1) hue-rotate(180deg)';
+ const waitForWrapperFilter=filter=>filterWrapper.waitForFunction(value=>getComputedStyle(document.body).filter===value,filter,{timeout:3500});
+ const css=filtered.locator('style.darkreader');
+ await waitForWrapperFilter(reverse);
+ assert.deepEqual(await renderedColor(1100,130),[18,20,22],'the composited PDF workspace stays dark');
+ assert.deepEqual(await renderedColor(1100,20),[0,0,0],'the outer archive retains its own filter');
+ await filteredReader.view.locator('#theme').click();
+ await filteredReader.view.waitForFunction(()=>document.documentElement.dataset.dark==='false');
+ assert.ok((await renderedColor(1100,130)).every(value=>value>200),'Light remains available under the page filter');
+ await filteredReader.view.locator('#theme').click();
+ await filteredReader.view.waitForFunction(()=>document.documentElement.dataset.dark==='true');
+ await css.evaluate(node=>{node.textContent+=' iframe{filter:invert(1) hue-rotate(180deg)}';});
+ await waitForWrapperFilter('none');
+ assert.deepEqual(await renderedColor(1100,130),[18,20,22],'an already compensated iframe is left alone');
+ await css.evaluate(node=>{node.textContent='';});
+ await waitForWrapperFilter('none');
+ assert.deepEqual(await renderedColor(1100,20),[255,255,255],'turning off the page filter takes effect without reload');
+ await css.evaluate(node=>{node.textContent='html{filter:invert(1) hue-rotate(180deg)}';});
+ await waitForWrapperFilter(reverse);
+ await filteredReader.host.locator('#native').evaluate(button=>button.click());
+ await filteredReader.host.locator('#reader iframe[src^="blob:"]').waitFor();
+ await waitForWrapperFilter('none');
+ assert.equal(await filtered.locator('html').evaluate(node=>getComputedStyle(node).filter),reverse);
+ await filtered.close();
  const encodedFile=join(profile,'Lecture 7 中文 #1.PDF');await writeFile(encodedFile,bytes);
  const encodedUrl=pathToFileURL(encodedFile).href;
  const local=await context.newPage();await local.goto(encodedUrl+'#page=2');let localReader=await reader(local);

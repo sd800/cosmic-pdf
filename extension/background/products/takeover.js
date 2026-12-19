@@ -83,24 +83,81 @@ export async function setMimeAppearanceShield(sender, value, enabled, dark, embe
       const guest = root?.querySelector('iframe[type="application/pdf"]');
       if (!guest || document.body.shadowRoot) return;
       const key = Symbol.for('cosmic-pdf.mime-appearance-shield');
+      const reverseInversion = 'invert(1) hue-rotate(180deg)';
+      function watchOuterInversion(change) {
+        // CSS Filter paints the outer document and its iframe as one surface.
+        // SVG Filter and Dynamic have different compositing paths in Chrome.
+        const nodes = [{ view: window, start: document.documentElement }];
+        for (let view = window; view !== view.parent;) {
+          const frame = view.frameElement;
+          if (!frame) break;
+          view = frame.ownerDocument.defaultView;
+          nodes.push({ view, start: frame });
+        }
+        function update() {
+          let inverted = false;
+          for (const { view, start } of nodes) {
+            if (view.document.documentElement.getAttribute('data-darkreader-mode') !== 'filter') continue;
+            for (let element = start; element; element = element.parentElement) {
+              const filter = view.getComputedStyle(element).filter;
+              if (filter === reverseInversion || filter.startsWith(reverseInversion + ' ')) inverted = !inverted;
+            }
+          }
+          change(inverted);
+        }
+        const isDarkReaderStyle = node => (node.nodeType === 1 ? node : node.parentElement)?.matches('style.darkreader');
+        const observer = new MutationObserver(records => {
+          if (records.some(record => record.type === 'attributes' || isDarkReaderStyle(record.target)
+            || [...record.addedNodes, ...record.removedNodes].some(isDarkReaderStyle))) update();
+        });
+        function connect() {
+          for (const { view, start } of nodes) {
+            const page = view.document;
+            observer.observe(page.documentElement, { attributes: true, attributeFilter: ['data-darkreader-mode', 'style', 'class'] });
+            if (page.head) observer.observe(page.head, { childList: true, subtree: true, characterData: true });
+            if (start !== page.documentElement) observer.observe(start, { attributes: true, attributeFilter: ['style', 'class'] });
+          }
+          update();
+        }
+        function show(event) { if (event.persisted) connect(); }
+        function hide(event) { if (event.persisted) observer.disconnect(); else stop(); }
+        function stop() {
+          observer.disconnect();
+          window.removeEventListener('pagehide', hide);
+          window.removeEventListener('pageshow', show);
+        }
+        connect();
+        window.addEventListener('pagehide', hide);
+        window.addEventListener('pageshow', show);
+        return stop;
+      }
       function apply(enabled, dark) {
         let layers = globalThis[key];
         if (enabled) {
           if (!layers) {
             const overlay = new CSSStyleSheet(), background = new CSSStyleSheet();
             overlay.replaceSync('.darkreader--pdf-overlay{backdrop-filter:none!important} iframe[type="application/pdf"]{filter:none!important}');
-            layers = {overlay, background};
+            layers = {overlay, background, inverted: false, stopWatching: null};
             globalThis[key] = layers;
           }
-          const useDark = dark ?? (appearance === 'dark' || appearance === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-          layers.background.replaceSync(useDark
-            ? 'body{background-color:#121416!important}'
-            : 'body{background-color:#e8eaed!important}');
+          layers.dark = dark ?? (appearance === 'dark' || appearance === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+          const paint = () => {
+            const tone = layers.dark ? '#121416' : '#e8eaed';
+            const filter = layers.inverted ? `filter:${reverseInversion}!important;` : '';
+            layers.background.replaceSync(`body{background-color:${tone}!important;${filter}}`);
+          };
+          layers.stopWatching ||= watchOuterInversion(inverted => {
+            if (layers.inverted === inverted) return;
+            layers.inverted = inverted;
+            paint();
+          });
+          paint();
           if (!document.adoptedStyleSheets.includes(layers.background)) {
             document.adoptedStyleSheets = [...document.adoptedStyleSheets, layers.background];
           }
           if (!root.adoptedStyleSheets.includes(layers.overlay)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, layers.overlay];
         } else if (layers) {
+          layers.stopWatching?.();
           document.adoptedStyleSheets = document.adoptedStyleSheets.filter(candidate => candidate !== layers.background);
           root.adoptedStyleSheets = root.adoptedStyleSheets.filter(candidate => candidate !== layers.overlay);
           delete globalThis[key];
